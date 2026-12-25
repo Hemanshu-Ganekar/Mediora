@@ -1,0 +1,245 @@
+ROLE
+You are a senior product engineer and UI designer. Rework the existing "Mediora" app (React 19 + Vite + Tailwind 4 + Zustand + react-router + recharts, all synthetic data). It was built as a hackathon "mission control" prototype. The real users are doctors and patients in LOW-END hospitals and clinics in India who are NOT comfortable with technology. Turn it into an extremely simple, folder-like health record app.
+
+Keep the stack and the synthetic data approach. Do not break the build. Work in the order given in section 12. Where this prompt conflicts with existing code, this prompt wins.
+
+====================================================
+1. PRODUCT IN ONE LINE
+====================================================
+Every patient has ONE health card that follows them across hospitals. Doctors open it like a folder, see the patient's status in 3 seconds, and add to it. Patients can always see what was done, why, by whom, and what changed.
+
+====================================================
+2. DELETE / SIMPLIFY (do this first)
+====================================================
+Remove completely:
+- Federation Admin role and every /app/federation/* route, FederationPages, TrainingRoundWizardPage, federation data, FedAvg/FedProx/AUROC/epsilon/differential-privacy/model-version/node-registry content.
+- Researcher role and /app/research/* routes. Its minimal useful parts move into the Doctor "Insights" tab (see 5.6).
+- The landing page boot terminal, LiveTrace, "TECHFIESTA'27 PROTOTYPE", "SYNTHETIC DATA", "HC-01/02/04/06/07" module codes, "SYS/MISSION-CONTROL", the stats strip (nodes/charts/AUROC), and the Architecture/Disclosures marketing pages. (Keep a tiny "About & Privacy" link in the footer with 3 short lines.)
+- The blueprint grid background, scanline effects, mono-uppercase caption headers on panels ("CHART // MRN · NODE-ID", "LONGITUDINAL TIMELINE", etc.), keyboard-shortcut hints (G D, G P, j/k), and the Command Palette.
+- The hospital node switcher in the top bar, node IDs, MRN displays, endpoints, retention days, "provenance" badges (observed/extracted/model/rule), SHAP factors, what-if risk simulator, confidence intervals, uncertainty text, and the 0-100 HC-01 risk score.
+- The 6-step Consult Stepper (replace with one screen, see 5.4).
+- The 6-tab patient chart (Overview, HC-02, HC-01, HC-04A, Adherence, Q&A) (replace with 5.3).
+- The Demo Controls Drawer. Replace it with ONE small, unobtrusive "Switch demo user" link in the footer of the login screen only.
+- The orb Mascot everywhere except an optional small empty-state illustration. No speech bubbles.
+- Population Health / outbreak pages as standalone nav items (a tiny version lives in Insights, 5.6).
+
+====================================================
+3. ROLES AND PERMISSIONS (rewrite RoleId, ROLE_ALLOWED_PREFIXES, ROLE_NAV, ROLE_DEFINITIONS, seed users, and the Admin permission matrix)
+====================================================
+Only 4 roles:
+
+PATIENT
+- CAN: see own health card, visit history, medicines, reports. Tick medicines taken. Upload a photo of own prescription/report (goes to "Waiting for doctor to confirm", does NOT change the official card until a doctor/staff confirms). Choose who can see their records. Download/share own card.
+- CANNOT: edit diagnoses, medicines prescribed, or doctor notes. See any other patient.
+
+DOCTOR (this role absorbs the old Researcher; one portal)
+- CAN: register patients, open any patient who has shared access, view full folder, add consultation, prescribe/change/stop medicines, confirm scanned documents, update the health card, set status override, see Insights (anonymised, minimal).
+- CANNOT: delete history (edits are versioned and show "edited by"), see patients who have not granted access, export identifiable data.
+
+STAFF / FRONT DESK (new, optional per hospital)
+- CAN: register patients, scan/upload documents, book/mark visits, see name + status chip + last visit only.
+- CANNOT: write diagnoses or prescriptions, see clinical notes or lab values.
+
+HOSPITAL ADMIN (keep, but tiny; in small clinics the head doctor can also hold this role)
+- CAN: add/disable doctors and staff, see activity log ("who opened whose record, when"), set hospital name/logo.
+- CANNOT: open patient clinical content.
+
+Rules applied everywhere:
+- Access to a patient's folder from a hospital requires patient consent (OTP to the patient's phone OR scanning the patient's QR on the health card). Consent lasts per visit or 30 days (patient's choice, 2 buttons). Emergency "break-glass" access allowed for doctors with a reason, logged and shown to the patient afterwards.
+- Every read/write is written to an activity log. Patient sees a simple version of it: "Dr. Rao (City Hospital) viewed your card, 12 Dec".
+- Show a role-appropriate empty/blocked screen with ONE sentence and ONE button, not a policy essay.
+
+Replace the old consent page (federated learning etc.) with a single "Who can see my records" screen: list of hospitals/doctors with access, a remove button on each, and ONE optional toggle "Share anonymous data to help research". Drop all federated-learning wording.
+
+====================================================
+4. DATA MODEL (update src/types, src/data, store)
+====================================================
+- Patient is now global, not locked to a hospital. Identify by phone number (unique) + a short Health ID shown as a QR. Remove hospital-isolation logic from the patient object; a visit belongs to a hospital.
+- Add Visit: id, date, hospitalName, doctorName, doctorSpeciality, reason (one plain line, e.g. "Fever and cough for 3 days"), whatWasFound (diagnosis, plain words), testsDone[], treatmentGiven, medicinesChanged[] (started/stopped/dose changed, with why), followUpDate, attachedDocumentIds[], status (confirmed / waiting_confirmation).
+- Add HealthCard (one per patient, derived + versioned): name, age, sex, blood group, phone, emergency contact, allergies[], longTermConditions[], currentMedicines[] (each with: name, dose in plain words, "for what" reason, prescribedBy, since date), pastSurgeries[], vaccines[], latest vitals (BP, sugar, weight, SpO2), lastUpdated, lastUpdatedBy, version history.
+- Medicine: add prescribedBy, reason ("for BP"), startedOn, stoppedOn?, stoppedReason?. Keep pills remaining and refill info.
+- Document: id, type (prescription | lab_report | consult_slip | discharge | scan | id | other), imageDataUrl, parsedFields, status (waiting_confirmation | confirmed | rejected), uploadedBy, visitId.
+- ChangeLog entry per card edit: what changed, old value, new value, by whom, when, linked visit.
+- Replace RiskAssessment with a simple StatusChip: "stable" | "watch" | "urgent", computed by plain rules in one function (see 5.3) with a one-line reason, and a doctor override.
+- AUTO-UPDATE RULES (implement in the store as one function `applyConfirmedVisit(patientId, visit)`): whenever a visit/consultation or scanned document is confirmed, automatically
+  1. add the Visit to history,
+  2. update current medicines (add/stop/change) and log each as a ChangeLog entry with the reason,
+  3. add new diagnoses to conditions, new allergies to allergies,
+  4. update latest vitals / lab values,
+  5. bump HealthCard.lastUpdated/By,
+  6. push a notification to the patient: "Dr. X updated your card: started Metformin for sugar."
+- Seed data: 6 patients with 3-6 visits each across 2-3 different hospitals so the cross-hospital history is visible in the demo. Add a few "waiting confirmation" items.
+
+====================================================
+5. SCREENS
+====================================================
+GLOBAL UI RULES (apply to every screen)
+- Mobile-first. Patient app: bottom tab bar with 4 icons + one-word labels. Doctor app: top search + bottom bar with 3 icons. Desktop just centers the same layout (max ~480px for patient, ~900px for doctor).
+- Max 1 primary action per screen, in a big black pill button (see reference images).
+- Text budget: screen title max 3 words; card label max 4 words; supporting line max 8 words; NO paragraphs anywhere except inside a doctor's own consultation note and the patient-facing "what the doctor said" line. If something needs explaining, redesign the screen instead.
+- Prefer icon + number + 1 word over sentences. Prefer big numbers (reference image 1: "40/47", "2,040 /kcal").
+- Language toggle in the header: English / हिन्दी / मराठी. Keep all strings in one i18n file. Dates as "12 Dec", times as "6:30 PM".
+- Plain-word glossary (use these exact replacements everywhere):
+  Adherence -> "Medicines taken"; Consent -> "Who can see my records"; Claim/Provenance -> hide it; Verify -> "Confirm"; Chart -> "Folder" (doctor) / "My Health Card" (patient); Encounter -> "Visit"; Rx -> "Medicines"; Comorbidity -> "Other illness"; Longitudinal -> hide it; Hypertension etc. may stay but add the common word once: "High BP".
+- Status colours only: Green = Stable, Amber = Watch, Red = Urgent. Colour + icon + one word, never colour alone.
+- Fonts large: base 16px, key numbers 32-48px, buttons min 52px tall, tap targets min 44px.
+- Toasts: max 6 words. Empty states: one icon, one line, one button.
+
+5.1 LOGIN (/ and /login)
+- One screen. Big logo + app name. Three large buttons with icon + one word: "I am a Patient", "I am a Doctor", "I am Staff". Admin is a small link below.
+- Patient login = phone number + OTP (mock the OTP as 1234). Doctor/Staff = phone + OTP too. No emails/passwords, no MFA screens.
+- Footer: tiny "Demo users" link.
+
+5.2 PATIENT APP (4 tabs: Home, Card, Visits, Reports)
+HOME
+- Greeting with name and photo. Top card: "Today's medicines" as big tick circles grouped Morning / Afternoon / Night (tap = taken; long-press = skip). Shows "3 of 5 taken" as a big number + the segmented gauge from the reference image.
+- Second card: "Next visit" (date, doctor, hospital) or "No visit planned".
+- "Updated" strip: latest change from a doctor in one line with a tap to open it. Eg. "Dr. Rao stopped Aspirin · 2 days ago".
+- Floating "+" camera button: "Add a report/slip" (see 5.5).
+MY HEALTH CARD (the heart of the patient app)
+- A single, clean card, like an ID card: photo, name, age, blood group, phone, emergency contact, QR code (for hospital access).
+- Under it, collapsible big rows with an icon, a count and a chevron: Allergies (red), Long-term illness, Current medicines (each with "for what" and "by whom"), Past surgeries, Vaccines, Latest vitals.
+- Footer line: "Updated 12 Dec by Dr. Rao". Tap = "What changed" list (the ChangeLog in plain words: "Added: Diabetes. Started: Metformin 500mg, for sugar. By Dr. Rao, City Hospital").
+- Buttons: "Share" (QR/PDF/WhatsApp image) and "Download".
+VISITS
+- Vertical timeline, newest first. Each visit is a card: date, hospital, doctor + speciality, "Why I went" (one line), "What they found" (one line), icons for tests/medicines changed. Tap opens a detail sheet: why / who / what was done / medicines started-stopped-changed with reasons / attached slips and reports / follow-up date.
+- Filter chips: All, Hospital name list, Medicines changed. No search bar needed.
+- Visits waiting for confirmation show an amber "Waiting for doctor" chip.
+REPORTS
+- Grid of document thumbnails with type icon, date and status chip. Tap to view and see "what we read from this".
+OTHER (header menu, not a tab)
+- Who can see my records (see section 3), Language, Help (1 phone number), Logout.
+- Medicine refill info moves into the Home medicine card as a small "5 days left" chip; delete the separate Refills page and the old Adherence heatmap pages (keep only a small weekly dots row on Home).
+
+5.3 DOCTOR APP: THE PATIENT FOLDER
+DOCTOR HOME (/app/doctor)
+- Top: large search bar ("Name or phone"). Right under it, two big buttons: "＋ New patient" and "Scan document".
+- Below: "Today" list of patient cards (photo/initial, name, age, status chip, one line like "BP high · 2 days"). Red first, then amber, then green. Tap opens the folder. Nothing else (no charts, no KPIs, no risk queue page).
+- If the doctor searches a patient who exists in another hospital, show "Ask patient to allow" with two buttons: "Send OTP" and "Scan QR".
+PATIENT FOLDER (/app/doctor/patient/:id), the main screen
+- Pinned STATUS HEADER (always visible, max 5 rows, understandable in 3 seconds):
+  Row 1: photo, name, age/sex, big status chip (Stable / Watch / Urgent) with a one-line reason ("BP high last 3 visits").
+  Row 2: red Allergies chips (or a green "No known allergies").
+  Row 3: Long-term illness chips.
+  Row 4: Current medicines as small pills (name + dose), "+3 more" if long. Warning icon if an interaction/allergy alert exists.
+  Row 5: Last visit in one line: "12 Dec · City Hospital · Dr. Rao · Fever".
+  Also a latest-vitals strip: BP, Sugar, Weight, SpO2 as 4 big numbers with arrows showing up/down vs last visit.
+- Status rules (replace the ML risk score). Compute with a plain function, show reason, allow doctor override with one tap:
+  URGENT if any latest vital/lab is critical, OR allergy conflicts with a current medicine, OR a serious alert is unresolved.
+  WATCH if any latest value is out of range, OR 3+ missed medicine doses in a week, OR a follow-up is overdue, OR a scan is waiting for confirmation.
+  STABLE otherwise.
+- Below the header, a simple 4-tab switch: TIMELINE (default, newest first, same visit cards as the patient sees, plus doctor notes), MEDICINES (current vs stopped, who prescribed, why), REPORTS (documents and lab values with in/out of range colouring), NOTES (doctor-only free text).
+- Fixed bottom bar with ONE primary button: "＋ New visit".
+- Waiting-for-confirmation items appear as an amber banner at the top of the folder: "2 items to confirm" -> opens confirmation screen (5.5).
+NEW VISIT (replaces the 6-step stepper; ONE scrollable screen, 4 blocks)
+  1. Why came (chips: Fever, Cough, Pain, BP, Sugar, Other + optional mic dictation).
+  2. What found (diagnosis: type-ahead with common names; vitals as 4 number boxes).
+  3. Medicines (add via type-ahead; dose/frequency/days via big preset chips; "for what" is a chip; stop/change existing meds with one tap). Drug interaction and allergy checks run silently and show ONE red banner only if there is a problem, with "Change" and "Continue anyway" buttons (reason required for continue).
+  4. Next (follow-up date chips: 3 days / 1 week / 1 month / none).
+  Big button: "Save visit". On save: run applyConfirmedVisit, toast "Saved. Patient notified."
+  The patient-facing text (reason, what found, why each medicine) is exactly what the doctor entered; no extra AI paragraphs.
+- Remove "Record Q&A" chat. Keep search only as the top bar (search inside the folder is a magnifier icon on the timeline).
+
+5.4 FAST REGISTRATION (target: under 20 seconds, 3 required fields)
+- Big "＋ New patient" opens a single bottom sheet (not a multi-step modal).
+- Required: Name, Phone, Age (number pad, with an optional "Date of birth" toggle). Sex = 3 big buttons (Male / Female / Other).
+- Everything else (blood group, allergies, conditions, emergency contact) is optional under "Add more later".
+- Shortcut: a "Scan ID / old slip" button that autofills these fields using the parser in 5.5.
+- On phone number entry, instantly check if the patient exists (any hospital). If yes: "Found: Name, age. Open folder?" so no duplicates. If no: continue.
+- Consent is captured by sending/entering a 4-digit OTP to the patient's phone (mock 1234) in the same sheet, single button "Create". Allow "Patient not present" -> creates a provisional card marked "Not confirmed by patient" and sends an SMS link (mock) later.
+- After "Create" go directly into the new folder with "＋ New visit" ready. Do NOT prefill fake vitals, fake risk scores, or fake alerts for new patients (remove the defaults that currently exist in handleRegister).
+- Staff role uses the same sheet.
+
+5.5 DOCUMENT SCAN AND AUTO-UPDATE (REAL, using Gemini)
+Currently upload only loads a preset sample regardless of the image. Replace this with real parsing:
+- Add a small Express server (the dependency already exists) with POST /api/parse-document. It accepts a base64 image or PDF, calls Gemini (@google/genai, model gemini-2.5-flash or the current flash model) server-side with GEMINI_API_KEY from env, using structured JSON output (responseSchema). The key must never reach the browser. Add `npm run dev` that runs server + vite together. If no key is set, fall back to the existing sample presets BUT label the result clearly "Demo data".
+- Gemini prompt: identify the document type, then extract only what is visibly present, never guess. Return JSON:
+  { documentType: prescription | lab_report | consult_slip | discharge_summary | scan_report | id_card | other,
+    confidence: 0-1,
+    patient: {name, age, sex, phone, id},
+    hospital, doctor: {name, speciality}, date,
+    reason, diagnoses[], allergies[],
+    medicines[{name, dose, frequency, durationDays, instructions, forWhat, action: new|continue|stop|change}],
+    labs[{name, value, unit, refRange, flag}],
+    vitals{}, followUpDate, notes,
+    fieldConfidence: { fieldPath: 0-1 } }
+  Handle handwriting, Hindi/Marathi text, rotated or blurry photos. If unreadable return documentType "other" with a "Retake photo" message.
+- Entry points: (a) camera/upload button on Doctor Home ("Scan document"), (b) inside a patient folder, (c) Staff home, (d) Patient app floating "+" (patient uploads go in as "waiting for doctor", never directly into the card). Support camera capture on mobile and file/PDF upload; compress images client-side before sending.
+- CONFIRMATION SCREEN (mandatory, nothing is saved before it): left/top = the original image (zoomable). Below = ONE simple summary sentence in big text, e.g. "Prescription · Dr. Rao · 12 Dec", then editable chips/rows grouped as: Patient (with match status), Why, Found, Medicines (each: name, dose, how often, new/continue/stop), Test values. Low-confidence fields highlighted amber with a pencil. Each group has a tick to include/exclude. Two buttons: "Confirm & save" (black) and "Retake" (ghost).
+- PATIENT MATCHING: if the document name/phone matches the open folder, proceed. If it matches another patient, show "This looks like [Name]. Switch?". If no match, offer "Create new patient from this" (which prefills the fast registration sheet). Never attach to the wrong patient silently.
+- On confirm, call applyConfirmedVisit (see section 4) so the Visit, medicines, labs, conditions, health card, ChangeLog and the patient notification all update automatically. Save the original image on the Visit.
+- If the uploader is a patient: the document becomes a "waiting for doctor" item; the doctor sees the same confirmation screen; the patient sees an amber chip until confirmed.
+- Show a short progress state while parsing ("Reading…") with a skeleton, max 10 seconds timeout, with friendly failure and "Retake".
+
+5.6 DOCTOR INSIGHTS (merged Researcher, MINIMAL, one screen)
+- Third icon in the doctor bottom bar. One screen, 4 big number cards for this hospital: Patients seen this month, Top 5 conditions (simple bars), Fever/respiratory/stomach-infection cases this week vs last week (one small chart with an amber "Rising" chip if above baseline), Patients overdue for follow-up.
+- One button: "Download summary (CSV)" of anonymised counts only (no names/phones, hide any group smaller than 5).
+- No model benchmarks, no cohort builder, no federated anything.
+
+5.7 ADMIN (tiny)
+- 2 tabs: People (add/disable doctor or staff by phone and role with a simple toggle list, no permission matrix with 8 columns; use the role defaults from section 3) and Activity (simple list: who opened whose record and when, with CSV export). Remove Node Setup, Governance & DP, Federation Config pages.
+
+====================================================
+6. VISUAL DESIGN
+====================================================
+Match the attached reference images exactly in spirit:
+- Soft off-white / pale sage background (#EEF1EC-like), large rounded white cards (radius 24-28px), generous spacing, soft shadows, no borders-and-grid "schematic" look.
+- One accent: lime green (#C6F432 / sage) for progress, gauges and highlights; black pill buttons with white text; dark pill for the active tab.
+- Large friendly sans font (Inter Tight or similar), no monospace or all-caps captions except tiny unit labels.
+- Reuse the segmented-arc gauge for "Medicines taken" and a similar bar for vitals.
+- Icons: lucide, 24px, always paired with a 1-word label.
+- Remove the dark "mission control" theme and the theme toggle; light only (high contrast).
+- Motion: only subtle press/slide transitions.
+- Accessibility: contrast AA, labels on all icons, works one-handed at 360px width.
+
+====================================================
+7. ROUTES (final)
+====================================================
+/ (role choice) · /login/:role
+/app/patient/home · /card · /visits · /visits/:id · /reports · /access
+/app/doctor/home · /patient/:id · /visit/new?patient= · /scan · /confirm/:docId · /insights
+/app/staff/home (register + scan only)
+/app/admin/people · /activity
+Redirect everything else to the user's home. Update RoleGuard to match the new roles and show a short blocked screen (1 sentence + 1 button).
+
+====================================================
+8. COPY RULES
+====================================================
+Rewrite every string. Delete any line that only explains the app. Examples: "Today's medicines", "Next visit", "Who can see my records", "New patient", "Save visit", "Confirm & save", "Waiting for doctor", "Updated 2 days ago by Dr. Rao". No sentence over 8 words on any patient or doctor screen except the doctor's own notes.
+
+====================================================
+9. FILES TO REMOVE OR REPLACE
+====================================================
+Delete: features/federation/*, features/research/*, features/population/* (replaced by Insights), features/public/*, components/layout/CommandPalette.tsx, components/layout/DemoControlsDrawer.tsx, components/mascot/* (or reduce to one tiny static icon), doctor/HC01RiskPanel, HC02DocumentationPanel (rebuild as the scan/confirm flow), HC04MedicationPanel (replace with the inline interaction banner in New Visit), RecordQAPanel, RiskQueuePage, DoctorAdherenceView (replace with a small weekly dots strip), NewConsultationStepperPage (replace with single-screen New Visit), data/federation.ts, data/population.ts (shrink to a tiny insights seed), sampleDocs.ts (keep only as offline fallback).
+Rewrite: AppShell (bottom-tab layout per role), PatientPortalPages, DoctorDashboard, PatientDirectory, PatientChartPage, ROLE_* constants, types, seed data, store actions (addPatient, applyConfirmedVisit, confirmDocument, grantAccess/revokeAccess, logChange).
+
+====================================================
+10. ACCEPTANCE TEST (the app must pass this end to end without crashing)
+====================================================
+1. Doctor logs in with phone + OTP, taps "New patient", enters name, phone, age, sex, OTP, and is inside the new folder within ~20 seconds.
+2. Doctor taps "New visit": picks "Fever", types "Viral fever", adds Paracetamol with preset chips, picks follow-up "3 days", saves. The patient's card and visit history update; a notification is created.
+3. Doctor taps "Scan document" and uploads a real prescription photo. Gemini reads it, the confirmation screen shows the detected type and fields, doctor edits one field, confirms, and the new medicines, visit and card changes appear with correct "who and why".
+4. The same patient logs in (phone + OTP) and sees on Home: today's medicines, next visit, and "Dr. X updated your card". On Card they see the full health card with "What changed". On Visits they see the hospital, doctor, reason, what was found and medicine changes for each visit, including a visit from a different hospital.
+5. Patient uploads a photo of an old report; it shows "Waiting for doctor"; the doctor confirms it; the status chip disappears.
+6. A doctor at a second hospital searches the patient by phone, gets "Ask patient to allow", enters the OTP, and then sees the same folder. The patient sees this access in "Who can see my records" and can remove it.
+7. Staff can register a patient and scan a document but cannot see diagnoses or notes. Admin can add a doctor and see the activity list. Researcher and Federation roles no longer exist.
+8. Open the Doctor folder of a patient with a high BP, missed medicines and an allergy conflict: the header shows a red "Urgent" chip with a one-line reason and the problem is understandable without scrolling.
+
+====================================================
+11. DON'T
+====================================================
+- Don't add new features, dashboards, charts or settings that are not listed here.
+- Don't keep old pages "just in case" or hidden behind menus.
+- Don't invent medical data for new patients.
+- Don't present anything as a diagnosis made by AI; AI only reads documents and always needs human confirmation.
+- Don't expose the Gemini API key in client code.
+
+====================================================
+12. ORDER OF WORK
+====================================================
+Step A: Delete (section 2, 9), new roles and routes (3, 7), types and store (4).
+Step B: Design system + shared components (6), login (5.1), Patient app (5.2).
+Step C: Doctor home, folder and New Visit (5.3), fast registration (5.4).
+Step D: Gemini document parsing, confirmation flow and patient matching (5.5), applyConfirmedVisit wiring.
+Step E: Insights (5.6), Admin (5.7), copy cleanup (8), run the acceptance test (10) and fix anything that fails.
+After each step, make sure `npm run build` passes before continuing.

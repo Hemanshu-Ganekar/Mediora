@@ -1,0 +1,148 @@
+@import "tailwindcss";
+
+:root {
+  --bg-canvas: #eef2ec;
+  --surface-card: #ffffff;
+  --surface-muted: #f6f9f6;
+  --ink-primary: #151a18;
+  --ink-muted: #65706a;
+  --accent-lime: #c6f432;
+  --accent-sage: #84b89a;
+  --border-soft: rgba(21, 26, 24, 0.07);
+}
+
+@layer base {
+  html {
+    font-family: 'Plus Jakarta Sans', 'Noto Sans Devanagari', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-size: 16px;
+    color: var(--ink-primary);
+    background-color: var(--bg-canvas);
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* Larger line-height & crisp spacing for Indic scripts */
+  html[data-indic="true"] {
+    line-height: 1.65;
+  }
+
+  html[data-indic="true"] button,
+  html[data-indic="true"] span,
+  html[data-indic="true"] p {
+    line-height: 1.55;
+  }
+
+  /* Easy mode: larger text, higher contrast, larger tap targets */
+  html[data-easy="true"] {
+    font-size: 19.5px;
+    --ink-muted: #38433d;
+    --border-soft: rgba(21, 26, 24, 0.22);
+  }
+
+  html[data-easy="true"] .pill-btn-black {
+    min-height: 56px;
+    padding-inline: 1.75rem;
+  }
+
+  html[data-easy="true"] .soft-card {
+    border-width: 1.5px;
+    border-color: rgba(21, 26, 24, 0.2);
+  }
+
+  body {
+    min-height: 100vh;
+    background:
+      radial-gradient(circle at 18% 0%, rgba(183, 214, 193, 0.4) 0%, transparent 48%),
+      linear-gradient(180deg, #eef2ec 0%, #f5f7f4 100%);
+    color: var(--ink-primary);
+    overflow-x: hidden;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.soft-card {
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-soft);
+  border-radius: 24px;
+  box-shadow: 0 8px 26px rgba(21, 26, 24, 0.04);
+}
+
+.soft-subcard {
+  background-color: var(--surface-muted);
+  border: 1px solid rgba(21, 26, 24, 0.05);
+  border-radius: 18px;
+}
+
+.pill-btn-black {
+  background-color: #151a18;
+  color: #ffffff;
+  border-radius: 9999px;
+  font-weight: 600;
+  min-height: 48px;
+  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1), opacity 140ms ease;
+}
+
+.pill-btn-black:hover {
+  opacity: 0.92;
+}
+
+.pill-btn-black:active {
+  transform: scale(0.98);
+}
+
+.soft-input {
+  background-color: #f6f9f6;
+  border: 1px solid rgba(21, 26, 24, 0.12);
+  border-radius: 16px;
+  color: #151a18;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.soft-input:focus {
+  outline: none;
+  border-color: #151a18;
+  box-shadow: 0 0 0 3px rgba(198, 244, 50, 0.45);
+}
+
+.soft-focus:focus-visible {
+  outline: 2px solid #151a18;
+  outline-offset: 2px;
+}
+
+.print-only {
+  display: none;
+}
+
+@media print {
+  body {
+    background: #ffffff !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only {
+    display: flex !important;
+  }
+  .soft-card {
+    box-shadow: none !important;
+    border: 1px solid #d1d5db !important;
+    break-inside: avoid;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}

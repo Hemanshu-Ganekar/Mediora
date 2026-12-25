@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="800" height="560" viewBox="0 0 800 560">
+  <rect width="800" height="560" rx="20" fill="#FFFFFF" stroke="#CFD9D1" stroke-width="3"/>
+  <rect x="0" y="0" width="800" height="108" rx="20" fill="#E8F2EB"/>
+  <text x="48" y="54" font-family="sans-serif" font-size="28" font-weight="700" fill="#151A18">City Hospital · Andheri, Mumbai</text>
+  <text x="48" y="86" font-family="sans-serif" font-size="16" fill="#4A5650">Outpatient Slip · Ref #CH-MUM-1840</text>
+  <line x1="48" y1="130" x2="752" y2="130" stroke="#DCE5DE" stroke-width="2"/>
+  <text x="48" y="178" font-family="sans-serif" font-size="20" fill="#151A18">Patient: Aarav Kulkarni · 52M · MED-1042</text><text x="48" y="222" font-family="sans-serif" font-size="20" fill="#151A18">Date: 03 Sep 2026</text><text x="48" y="266" font-family="sans-serif" font-size="20" fill="#151A18">Complaint: Mild ankle swelling after travel</text><text x="48" y="310" font-family="sans-serif" font-size="20" fill="#151A18">BP: 138/86   SpO2: 98%</text><text x="48" y="354" font-family="sans-serif" font-size="20" fill="#151A18">Rx: Paracetamol 500 mg (1-0-1) · 3 days</text><text x="48" y="398" font-family="sans-serif" font-size="20" fill="#151A18">Advice: Rest legs elevated, check BP weekly</text>
+  <line x1="48" y1="458" x2="752" y2="458" stroke="#DCE5DE" stroke-width="2" stroke-dasharray="6 6"/>
+  <text x="48" y="502" font-family="sans-serif" font-size="16" fill="#526058">Signed: Dr. Kabir Deshmukh (General Medicine)</text>
+  <circle cx="708" cy="496" r="34" fill="#C6F432" opacity="0.9"/>
+  <text x="684" y="501" font-family="sans-serif" font-size="14" font-weight="700" fill="#151A18">ORIG</text>
+</svg>
