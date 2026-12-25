@@ -626,18 +626,20 @@ app = FastAPI(
 )
 
 allowed_origins = [
-    origin.strip()
+    origin.strip().rstrip("/")
     for origin in os.getenv(
-        "MEDIORA_ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173,https://mediora-rho.vercel.app"
+        "MEDIORA_ALLOWED_ORIGINS",
+        "http://localhost:3000,http://localhost:5173,https://mediora-rho.vercel.app"
     ).split(",")
     if origin.strip()
 ]
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    allow_headers=["Content-Type"],
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
