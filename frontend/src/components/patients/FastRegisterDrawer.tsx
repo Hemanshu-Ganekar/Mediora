@@ -9,6 +9,7 @@ import { RightDrawer } from '../ui/ToastAndModal';
 import { useAppStore } from '../../store/useAppStore';
 import { ParsedDocumentFields, Patient } from '../../types';
 import { DocumentScanModal } from '../../features/scanner/DocumentScanModal';
+import { lookupPatientByUsername } from '../../lib/api';
 
 interface FastRegisterDrawerProps {
   open: boolean;
@@ -30,8 +31,17 @@ export function FastRegisterDrawer({
   onCreated,
   onOpenExisting,
 }: FastRegisterDrawerProps) {
-  const { patients, addPatient, pushToast } = useAppStore();
+  const {
+    patients,
+    addPatient,
+    addPatientFromLookup,
+    pushToast,
+    role,
+  } = useAppStore();
 
+  const [username, setUsername] = useState('');
+  const [matchedPatient, setMatchedPatient] = useState<Patient | null>(null);
+  const [lookupPending, setLookupPending] = useState(false);
   const [name, setName] = useState(prefill?.name || '');
   const [phone, setPhone] = useState(prefill?.phone || '');
   const [age, setAge] = useState(prefill?.age || '');
@@ -52,13 +62,13 @@ export function FastRegisterDrawer({
   const [scanOpen, setScanOpen] = useState(false);
 
   useEffect(() => {
-    if (prefill) {
+    if (prefill && role !== 'doctor') {
       if (prefill.name) setName(prefill.name);
       if (prefill.phone) setPhone(prefill.phone);
       if (prefill.age) setAge(prefill.age);
       if (prefill.sex) setSex(prefill.sex);
     }
-  }, [prefill]);
+  }, [prefill, role]);
 
   const phoneDigits = phone.replace(/\D/g, '').slice(-10);
   const existingMatch = useMemo(() => {
@@ -71,6 +81,9 @@ export function FastRegisterDrawer({
   }, [patients, phoneDigits]);
 
   const reset = () => {
+    setUsername('');
+    setMatchedPatient(null);
+    setLookupPending(false);
     setName('');
     setPhone('');
     setAge('');
@@ -106,8 +119,29 @@ export function FastRegisterDrawer({
     pushToast('Fields filled from scan', 'ok');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (role === 'doctor') {
+      if (!username.trim()) {
+        pushToast('Enter the patient username', 'warn');
+        return;
+      }
+      setLookupPending(true);
+      setMatchedPatient(null);
+      try {
+        const patient = await lookupPatientByUsername(username.trim());
+        setMatchedPatient(patient);
+      } catch (error) {
+        pushToast(
+          error instanceof Error ? error.message : 'Could not find an accessible patient.',
+          'err'
+        );
+      } finally {
+        setLookupPending(false);
+      }
+      return;
+    }
+
     if (!name.trim() || !phone.trim() || !age.trim()) {
       pushToast('Enter name, phone, and age', 'warn');
       return;
@@ -152,10 +186,74 @@ export function FastRegisterDrawer({
     onCreated(created);
   };
 
+  const handleAddExisting = () => {
+    if (!matchedPatient) return;
+    addPatientFromLookup(matchedPatient);
+    onOpenExisting(matchedPatient);
+    handleClose();
+  };
+
   return (
     <>
       <RightDrawer open={open} onClose={handleClose} title="New patient">
         <form onSubmit={handleSubmit} className="space-y-4">
+          {role === 'doctor' ? (
+            <>
+              <p className="text-[13px] leading-5 text-[#65706A]">
+                Find and link an existing patient account. No new patient account or
+                medical record will be created.
+              </p>
+              <div>
+                <label className="block text-[13px] font-semibold text-[#65706A] mb-1">
+                  Patient username *
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  autoComplete="username"
+                  value={username}
+                  onChange={(event) => {
+                    setUsername(event.target.value);
+                    setMatchedPatient(null);
+                  }}
+                  placeholder="Enter the patient's Mediora username"
+                  className="w-full px-4 py-3 text-[16px] soft-input"
+                />
+              </div>
+              <button
+                type="submit"
+                disabled={lookupPending}
+                className="w-full pill-btn-black text-[16px] soft-focus disabled:opacity-60"
+              >
+                {lookupPending ? 'Searching...' : 'Find patient'}
+              </button>
+              {matchedPatient && (
+                <div className="soft-subcard p-4 space-y-3">
+                  <div>
+                    <div className="text-[15px] font-bold text-[#151A18]">
+                      {matchedPatient.healthCard.name}
+                    </div>
+                    <div className="text-[12px] text-[#65706A]">
+                      {matchedPatient.healthId}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddExisting}
+                    className="w-full min-h-[44px] rounded-full bg-[#151A18] text-white text-[14px] font-bold"
+                  >
+                    Add and open patient record
+                  </button>
+                </div>
+              )}
+              <p className="text-[12px] leading-5 text-[#65706A]">
+                Patients at another hospital must first grant this hospital access
+                from their patient account.
+              </p>
+            </>
+          ) : (
+            <>
           <button
             type="button"
             onClick={() => setScanOpen(true)}
@@ -388,6 +486,8 @@ export function FastRegisterDrawer({
           >
             Create
           </button>
+            </>
+          )}
         </form>
       </RightDrawer>
 

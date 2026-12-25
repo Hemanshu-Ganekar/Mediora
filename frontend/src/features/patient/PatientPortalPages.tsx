@@ -926,9 +926,7 @@ export function PatientAccessPage() {
   } = useAppStore();
   const { t } = useI18n();
   const [hospitalId, setHospitalId] = useState('');
-  const [hospitalName, setHospitalName] = useState('');
   const [doctorName, setDoctorName] = useState('');
-  const [duration, setDuration] = useState<'this_visit' | '30_days'>('this_visit');
 
   const myLogs = activityLogs.filter((a) => a.patientId === patient.id);
 
@@ -943,20 +941,24 @@ export function PatientAccessPage() {
       <div className="grid grid-cols-12 gap-6 items-start">
         <div className="col-span-12 lg:col-span-7 soft-card p-6 space-y-4">
           <form
-            onSubmit={(event) => {
+            onSubmit={async (event) => {
               event.preventDefault();
-              if (!hospitalId.trim() || !hospitalName.trim() || !doctorName.trim()) return;
-              patientGrantHospitalAccess(
-                patient.id,
-                hospitalId.trim(),
-                hospitalName.trim(),
-                doctorName.trim(),
-                duration
-              );
-              setHospitalId('');
-              setHospitalName('');
-              setDoctorName('');
-              pushToast('Access granted. You can remove it at any time.', 'ok');
+              if (!hospitalId.trim() || !doctorName.trim()) return;
+              try {
+                await patientGrantHospitalAccess(
+                  patient.id,
+                  hospitalId.trim(),
+                  doctorName.trim()
+                );
+                setHospitalId('');
+                setDoctorName('');
+                pushToast('Access granted. You can remove it at any time.', 'ok');
+              } catch (error) {
+                pushToast(
+                  error instanceof Error ? error.message : 'Could not grant clinic access.',
+                  'err'
+                );
+              }
             }}
             className="soft-subcard p-4 space-y-3"
           >
@@ -970,27 +972,13 @@ export function PatientAccessPage() {
             />
             <input
               required
-              value={hospitalName}
-              onChange={(event) => setHospitalName(event.target.value)}
-              placeholder="Clinic name"
-              className="w-full px-3 py-2.5 soft-input"
-            />
-            <input
-              required
               value={doctorName}
               onChange={(event) => setDoctorName(event.target.value)}
               placeholder="Doctor name"
               className="w-full px-3 py-2.5 soft-input"
             />
             <div className="flex items-center justify-between gap-3">
-              <select
-                value={duration}
-                onChange={(event) => setDuration(event.target.value as 'this_visit' | '30_days')}
-                className="px-3 py-2.5 soft-input bg-white"
-              >
-                <option value="this_visit">This visit</option>
-                <option value="30_days">30 days</option>
-              </select>
+              <span className="text-[12px] text-[#65706A]">Access expires after 30 days.</span>
               <button
                 type="submit"
                 className="min-h-[44px] px-4 rounded-full bg-[#151A18] text-white text-[13px] font-bold inline-flex items-center gap-2 cursor-pointer"
@@ -1022,9 +1010,16 @@ export function PatientAccessPage() {
                   </div>
                   <button
                     type="button"
-                    onClick={() => {
-                      revokeAccessGrant(patient.id, g.id);
-                      pushToast(t('patient.removeAccess'), 'ok');
+                    onClick={async () => {
+                      try {
+                        await revokeAccessGrant(patient.id, g.id);
+                        pushToast(t('patient.removeAccess'), 'ok');
+                      } catch (error) {
+                        pushToast(
+                          error instanceof Error ? error.message : 'Could not revoke clinic access.',
+                          'err'
+                        );
+                      }
                     }}
                     className="min-h-[44px] px-4 rounded-full bg-[#FEE2E2] text-[#B42318] text-[13px] font-bold inline-flex items-center gap-1.5 cursor-pointer"
                   >

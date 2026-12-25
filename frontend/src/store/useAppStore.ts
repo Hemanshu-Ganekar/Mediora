@@ -30,7 +30,11 @@ import {
   Visit,
 } from '../types';
 import { isoOffsetDate } from '../lib/dates';
-import { signOut } from '../lib/api';
+import {
+  grantPatientHospitalAccess as createPatientHospitalAccessGrant,
+  revokePatientHospitalAccess,
+  signOut,
+} from '../lib/api';
 import type { AuthenticatedUser, BackendSnapshot } from '../lib/api';
 
 export interface ToastNotice {
@@ -115,9 +119,10 @@ interface MedioraStore {
       failedRead?: boolean;
     }
   ) => HealthDocument | null;
-  revokeAccessGrant: (patientId: string, grantId: string) => void;
+  revokeAccessGrant: (patientId: string, grantId: string) => Promise<void>;
   toggleAnonymousResearch: (patientId: string) => void;
   markNotificationsRead: (patientId: string) => void;
+  addPatientFromLookup: (patient: Patient) => void;
 
   // Access & Consent
   hasHospitalAccess: (patientId: string) => boolean;
@@ -129,10 +134,8 @@ interface MedioraStore {
   patientGrantHospitalAccess: (
     patientId: string,
     hospitalId: string,
-    hospitalName: string,
-    doctorName: string,
-    duration: 'this_visit' | '30_days'
-  ) => void;
+    doctorName: string
+  ) => Promise<void>;
 
   // Registration (<20s, 3 required fields, zero fake vitals)
   addPatient: (input: {
@@ -432,21 +435,28 @@ export const useAppStore = create<MedioraStore>((set, get) => ({
     }));
   },
 
-  patientGrantHospitalAccess: (patientId, hospitalId, hospitalName, doctorName, duration) => {
-    const patient = get().patients.find((item) => item.id === patientId);
-    if (get().role !== 'patient' || !patient || patientId !== get().activePatientId) return;
-    const grant: AccessGrant = {
-      id: `acc-${Date.now()}`,
+  patientGrantHospitalAccess: async (patientId, hospitalId, doctorName) => {
+    const { role, activePatientId, activeUserId, patients } = get();
+    const patient = patients.find((item) => item.id === patientId);
+    if (role !== 'patient' || !patient || patientId !== activePatientId) return;
+    const grant = await createPatientHospitalAccessGrant({
       hospitalId,
-      hospitalName,
       doctorName,
-      grantedOn: todayLabel(),
-      duration,
-    };
+      duration: '30_days',
+    });
+    if (get().activeUserId !== activeUserId || get().activePatientId !== patientId) return;
     set((state) => ({
       patients: state.patients.map((item) =>
         item.id === patientId
-          ? { ...item, accessGrants: [grant, ...item.accessGrants] }
+          ? {
+              ...item,
+              accessGrants: [
+                grant,
+                ...item.accessGrants.filter(
+                  (existing) => existing.hospitalId !== grant.hospitalId
+                ),
+              ],
+            }
           : item
       ),
       activityLogs: [
@@ -457,7 +467,7 @@ export const useAppStore = create<MedioraStore>((set, get) => ({
           actorName: patient.healthCard.name,
           actorRole: 'patient',
           hospitalName: 'Patient App',
-          action: `Granted ${duration === 'this_visit' ? 'visit' : '30-day'} access to ${hospitalName}`,
+          action: `Granted 30-day access to ${grant.hospitalName}`,
           actionType: 'opened_card',
           patientId,
           patientName: patient.healthCard.name,
@@ -664,9 +674,14 @@ export const useAppStore = create<MedioraStore>((set, get) => ({
     return newDoc;
   },
 
-  revokeAccessGrant: (patientId, grantId) => {
-    const pat = get().patients.find((p) => p.id === patientId);
+  revokeAccessGrant: async (patientId, grantId) => {
+    const { role, activePatientId, activeUserId, patients } = get();
+    if (role !== 'patient' || activePatientId !== patientId) return;
+    const pat = patients.find((p) => p.id === patientId);
     const grant = pat?.accessGrants.find((g) => g.id === grantId);
+    if (!pat || !grant) return;
+    await revokePatientHospitalAccess(grantId);
+    if (get().activeUserId !== activeUserId || get().activePatientId !== patientId) return;
     set((s) => ({
       patients: s.patients.map((p) =>
         p.id !== patientId
@@ -718,15 +733,27 @@ export const useAppStore = create<MedioraStore>((set, get) => ({
     }));
   },
 
+  addPatientFromLookup: (patient) => {
+    if (get().role !== 'doctor') return;
+    set((state) => ({
+      patients: [
+        patient,
+        ...state.patients.filter((existing) => existing.id !== patient.id),
+      ],
+    }));
+  },
+
   hasHospitalAccess: (patientId) => {
-    const { role, activeHospitalId, activeHospitalName, patients } = get();
+    const { role, activeHospitalId, patients } = get();
     if (role === 'patient') return true;
     const pat = patients.find((p) => p.id === patientId);
     if (!pat) return false;
+    if (pat.hospitalId === activeHospitalId) return true;
     return pat.accessGrants.some(
-      (g) =>
-        (g.hospitalId && g.hospitalId === activeHospitalId) ||
-        g.hospitalName === activeHospitalName
+      (grant) =>
+        grant.hospitalId === activeHospitalId &&
+        Boolean(grant.expiresAt) &&
+        Date.parse(grant.expiresAt || '') > Date.now()
     );
   },
 

@@ -1,5 +1,6 @@
 import sys
 import unittest
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -41,12 +42,45 @@ class MutableCollection:
         self.records = [dict(record) for record in records]
         self.unique_fields = unique_fields
 
+    @classmethod
+    def matches(cls, record, query):
+        for key, value in query.items():
+            if key == "$or":
+                if not any(cls.matches(record, clause) for clause in value):
+                    return False
+            elif key == "accessGrants" and "$elemMatch" in value:
+                if not any(
+                    cls.matches(grant, value["$elemMatch"])
+                    for grant in record.get("accessGrants", [])
+                ):
+                    return False
+            elif "." in key:
+                parent, child = key.split(".", 1)
+                nested = record.get(parent)
+                if not isinstance(nested, list) or not any(
+                    isinstance(item, dict) and item.get(child) == value
+                    for item in nested
+                ):
+                    return False
+            elif isinstance(value, dict) and any(
+                operator.startswith("$") for operator in value
+            ):
+                if "$exists" in value and (key in record) != value["$exists"]:
+                    return False
+                if "$gt" in value:
+                    actual = record.get(key)
+                    if actual is None or actual <= value["$gt"]:
+                        return False
+            elif record.get(key) != value:
+                return False
+        return True
+
     def find_one(self, query):
         return next(
             (
                 record
                 for record in self.records
-                if all(record.get(key) == value for key, value in query.items())
+                if self.matches(record, query)
             ),
             None,
         )
@@ -56,7 +90,7 @@ class MutableCollection:
         return [
             record
             for record in self.records
-            if all(record.get(key) == value for key, value in query.items())
+            if self.matches(record, query)
         ]
 
     def insert_one(self, record):
@@ -71,8 +105,15 @@ class MutableCollection:
         self.records = [
             record
             for record in self.records
-            if not all(record.get(key) == value for key, value in query.items())
+            if not self.matches(record, query)
         ]
+
+    def update_one(self, query, update):
+        record = self.find_one(query)
+        if not record:
+            return type("UpdateResult", (), {"matched_count": 0})()
+        record.update(update.get("$set", {}))
+        return type("UpdateResult", (), {"matched_count": 1})()
 
 
 class UploadCollection:
@@ -128,15 +169,215 @@ class TenantAccessTests(unittest.TestCase):
         main.app.dependency_overrides.update(self.original_overrides)
 
     def test_doctors_can_list_own_and_patient_granted_records(self):
+        scope = main.add_tenant_scope({}, "patients", self.user)
         self.assertEqual(
-            main.add_tenant_scope({}, "patients", self.user),
-            {
-                "$or": [
-                    {"hospitalId": "clinic-1"},
-                    {"accessGrants.hospitalId": "clinic-1"},
-                ]
-            },
+            scope["$or"][0],
+            {"hospitalId": "clinic-1"},
         )
+        grant_scope = scope["$or"][1]["accessGrants"]["$elemMatch"]
+        self.assertEqual(grant_scope["hospitalId"], "clinic-1")
+        self.assertEqual(grant_scope["consentedByUserId"], {"$exists": True})
+        self.assertEqual(grant_scope["consentedAt"], {"$exists": True})
+        self.assertIsInstance(grant_scope["expiresAt"]["$gt"], datetime)
+
+    def test_doctor_username_lookup_returns_same_hospital_patient_without_creating_records(self):
+        users = MutableCollection(
+            [
+                {
+                    "id": "patient-user-1",
+                    "username": "existingpatient",
+                    "role": "patient",
+                    "active": True,
+                    "patientId": "patient-1",
+                }
+            ]
+        )
+        patients = MutableCollection(
+            [
+                {
+                    "id": "patient-1",
+                    "hospitalId": "clinic-1",
+                    "healthCard": {"name": "Existing Patient"},
+                    "accessGrants": [],
+                }
+            ]
+        )
+        database = FakeDatabase({"users": users, "patients": patients})
+        client = TestClient(main.app)
+        with patch.object(main, "database", database):
+            first = client.get("/api/patients/lookup?username=ExistingPatient")
+            second = client.get("/api/patients/lookup?username=existingpatient")
+        client.close()
+        self.assertEqual(first.status_code, 200)
+        self.assertEqual(first.json()["id"], "patient-1")
+        self.assertEqual(second.json()["id"], "patient-1")
+        self.assertEqual(len(users.records), 1)
+        self.assertEqual(len(patients.records), 1)
+
+    def test_doctor_lookup_hides_missing_non_patient_and_ungranted_accounts(self):
+        users = MutableCollection(
+            [
+                {
+                    "id": "staff-1",
+                    "username": "notapatient",
+                    "role": "doctor",
+                    "active": True,
+                    "patientId": "patient-1",
+                },
+                {
+                    "id": "patient-user-1",
+                    "username": "otherclinicpatient",
+                    "role": "patient",
+                    "active": True,
+                    "patientId": "patient-2",
+                },
+                {
+                    "id": "patient-user-2",
+                    "username": "expiredgrantpatient",
+                    "role": "patient",
+                    "active": True,
+                    "patientId": "patient-3",
+                },
+            ]
+        )
+        patients = MutableCollection(
+            [
+                {
+                    "id": "patient-1",
+                    "hospitalId": "clinic-1",
+                    "accessGrants": [],
+                },
+                {
+                    "id": "patient-2",
+                    "hospitalId": "clinic-2",
+                    "accessGrants": [{"hospitalId": "clinic-3"}],
+                },
+                {
+                    "id": "patient-3",
+                    "hospitalId": "clinic-2",
+                    "accessGrants": [
+                        {
+                            "hospitalId": "clinic-1",
+                            "consentedByUserId": "patient-user-2",
+                            "consentedAt": "2025-01-01T00:00:00+00:00",
+                            "expiresAt": datetime.now(timezone.utc)
+                            - timedelta(days=1),
+                        }
+                    ],
+                },
+            ]
+        )
+        client = TestClient(main.app)
+        with patch.object(
+            main, "database", FakeDatabase({"users": users, "patients": patients})
+        ):
+            missing = client.get("/api/patients/lookup?username=unknown")
+            wrong_role = client.get("/api/patients/lookup?username=notapatient")
+            no_consent = client.get(
+                "/api/patients/lookup?username=otherclinicpatient"
+            )
+            expired_consent = client.get(
+                "/api/patients/lookup?username=expiredgrantpatient"
+            )
+        client.close()
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(wrong_role.status_code, 404)
+        self.assertEqual(no_consent.status_code, 404)
+        self.assertEqual(expired_consent.status_code, 404)
+        self.assertEqual(
+            missing.json()["detail"],
+            wrong_role.json()["detail"],
+        )
+        self.assertEqual(
+            missing.json()["detail"],
+            no_consent.json()["detail"],
+        )
+        self.assertEqual(
+            missing.json()["detail"],
+            expired_consent.json()["detail"],
+        )
+
+    def test_patient_consent_grant_enables_cross_hospital_lookup_and_can_be_revoked(self):
+        users = MutableCollection(
+            [
+                {
+                    "id": "patient-user-1",
+                    "username": "consentingpatient",
+                    "role": "patient",
+                    "active": True,
+                    "patientId": "patient-2",
+                }
+            ]
+        )
+        patients = MutableCollection(
+            [
+                {
+                    "id": "patient-2",
+                    "hospitalId": "clinic-2",
+                    "healthCard": {"name": "Consenting Patient"},
+                    "accessGrants": [],
+                }
+            ]
+        )
+        hospitals = MutableCollection(
+            [{"id": "clinic-1", "name": "Clinic One", "active": True}]
+        )
+        database = FakeDatabase(
+            {"users": users, "patients": patients, "hospitals": hospitals}
+        )
+        client = TestClient(main.app)
+        with patch.object(main, "database", database):
+            denied = client.get(
+                "/api/patients/lookup?username=consentingpatient"
+            )
+            main.app.dependency_overrides[main.require_user] = lambda: {
+                "id": "patient-user-1",
+                "role": "patient",
+                "hospitalId": "clinic-2",
+                "patientId": "patient-2",
+            }
+            grant_response = client.post(
+                "/api/patients/me/access-grants",
+                json={
+                    "hospitalId": "clinic-1",
+                    "doctorName": "Dr. Clinic",
+                    "duration": "30_days",
+                },
+            )
+            grant = grant_response.json()
+            main.app.dependency_overrides[main.require_user] = lambda: self.user
+            allowed = client.get(
+                "/api/patients/lookup?username=consentingpatient"
+            )
+            main.app.dependency_overrides[main.require_user] = lambda: {
+                "id": "patient-user-1",
+                "role": "patient",
+                "hospitalId": "clinic-2",
+                "patientId": "patient-2",
+            }
+            revoked = client.delete(
+                f"/api/patients/me/access-grants/{grant['id']}"
+            )
+            main.app.dependency_overrides[main.require_user] = lambda: self.user
+            denied_after_revoke = client.get(
+                "/api/patients/lookup?username=consentingpatient"
+            )
+        client.close()
+        self.assertEqual(denied.status_code, 404)
+        self.assertEqual(grant_response.status_code, 200)
+        self.assertEqual(grant["hospitalName"], "Clinic One")
+        self.assertEqual(grant["consentedByUserId"], "patient-user-1")
+        self.assertTrue(grant["consentedAt"])
+        self.assertTrue(grant["expiresAt"])
+        grant_expiry = datetime.fromisoformat(
+            grant["expiresAt"].replace("Z", "+00:00")
+        )
+        self.assertGreater(grant_expiry, datetime.now(timezone.utc) + timedelta(days=29))
+        self.assertLess(grant_expiry, datetime.now(timezone.utc) + timedelta(days=31))
+        self.assertEqual(allowed.status_code, 200)
+        self.assertEqual(allowed.json()["id"], "patient-2")
+        self.assertEqual(revoked.status_code, 204)
+        self.assertEqual(denied_after_revoke.status_code, 404)
 
     def test_admin_reads_are_scoped_to_their_hospital(self):
         self.assertEqual(
@@ -190,6 +431,28 @@ class TenantAccessTests(unittest.TestCase):
                 )
         self.assertEqual(raised.exception.status_code, 404)
         self.assertIsNone(collection.saved)
+
+    def test_doctor_cannot_overwrite_a_patient_record_outside_their_scope(self):
+        patients = MutableCollection(
+            [
+                {
+                    "id": "patient-2",
+                    "hospitalId": "clinic-2",
+                    "accessGrants": [],
+                }
+            ],
+            unique_fields=("id",),
+        )
+        with patch.object(main, "database", FakeDatabase({"patients": patients})):
+            with self.assertRaises(main.HTTPException) as raised:
+                main.store_record(
+                    "patients",
+                    "patient-2",
+                    {"id": "patient-2", "healthCard": {}, "medicines": []},
+                    self.user,
+                )
+        self.assertEqual(raised.exception.status_code, 404)
+        self.assertEqual(patients.records[0]["hospitalId"], "clinic-2")
 
     def test_doctor_cannot_change_patient_granted_access(self):
         grants = [{"hospitalId": "clinic-1"}]

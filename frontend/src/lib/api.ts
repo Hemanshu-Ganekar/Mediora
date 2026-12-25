@@ -1,4 +1,5 @@
 import type {
+  AccessGrant,
   ActivityLogEntry,
   Appointment,
   ExportJob,
@@ -228,6 +229,27 @@ export function savePatient(patient: Patient): Promise<Patient> {
   return request(`/patients/${encodeURIComponent(patient.id)}`, {
     method: 'PUT',
     body: JSON.stringify(patient),
+  });
+}
+
+export function lookupPatientByUsername(username: string): Promise<Patient> {
+  return request(`/patients/lookup?username=${encodeURIComponent(username)}`);
+}
+
+export function grantPatientHospitalAccess(input: {
+  hospitalId: string;
+  doctorName: string;
+  duration: '30_days';
+}): Promise<AccessGrant> {
+  return request('/patients/me/access-grants', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+}
+
+export function revokePatientHospitalAccess(grantId: string): Promise<void> {
+  return request(`/patients/me/access-grants/${encodeURIComponent(grantId)}`, {
+    method: 'DELETE',
   });
 }
 

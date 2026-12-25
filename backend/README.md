@@ -75,11 +75,17 @@ production.
 - **Patient**: can self-register for an active hospital, receives a generated
   patient record, and can access only that linked record and their own
   appointments and requests. Patient profile updates cannot overwrite clinical
-  history, prescriptions, or hospital access grants.
+  history, prescriptions, or hospital access grants. Patients grant and revoke
+  clinic access through dedicated endpoints; each grant records the consenting
+  account and timestamp and expires after 30 days.
 
 The API enforces the role and hospital scope independently of frontend routes.
 Hospital IDs and patient IDs from request bodies are not trusted as ownership
 proof. Usernames and patient-account links have unique MongoDB indexes.
+Doctors can look up an existing patient account by username. A patient from
+another hospital is returned only while that patient has an active, unexpired
+grant for the requesting hospital; lookup never creates a duplicate account or
+patient record.
 
 `BOOTSTRAP_ADMIN_USERNAME` / `BOOTSTRAP_ADMIN_PASSWORD` provision the platform
 Super Admin. On startup, legacy `admin` accounts are migrated to

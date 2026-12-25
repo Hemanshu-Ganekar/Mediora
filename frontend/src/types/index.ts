@@ -237,6 +237,9 @@ export interface AccessGrant {
   grantedOn: string;
   duration: 'this_visit' | '30_days' | 'break_glass';
   breakGlassReason?: string;
+  consentedAt?: string;
+  consentedByUserId?: string;
+  expiresAt?: string;
 }
 
 export interface PatientNotification {

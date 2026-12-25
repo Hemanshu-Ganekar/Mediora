@@ -113,6 +113,12 @@ class PatientSignup(BaseModel):
     hospitalId: str = Field(min_length=1, max_length=80)
 
 
+class PatientAccessGrantRequest(BaseModel):
+    hospitalId: str = Field(min_length=1, max_length=80)
+    doctorName: str = Field(min_length=1, max_length=120)
+    duration: Literal["30_days"]
+
+
 class HospitalCreate(BaseModel):
     name: str = Field(min_length=1, max_length=160)
     area: str = Field(default="", max_length=120)
@@ -315,7 +321,16 @@ def add_tenant_scope(query: dict[str, Any], kind: str, user: dict[str, Any]) -> 
             **query,
             "$or": [
                 {"hospitalId": user["hospitalId"]},
-                {"accessGrants.hospitalId": user["hospitalId"]},
+                {
+                    "accessGrants": {
+                        "$elemMatch": {
+                            "hospitalId": user["hospitalId"],
+                            "consentedByUserId": {"$exists": True},
+                            "consentedAt": {"$exists": True},
+                            "expiresAt": {"$gt": datetime.now(timezone.utc)},
+                        }
+                    }
+                },
             ],
         }
     return {**query, "hospitalId": user["hospitalId"]}
@@ -464,7 +479,18 @@ def store_record(kind: str, record_id: str, payload: dict[str, Any], user: dict[
             saved["hospitalId"] = user["hospitalId"]
     else:
         saved["id"] = user["hospitalId"]
-    records_collection(kind).replace_one({"id": record_id}, saved, upsert=True)
+    if kind == "patients" and role != "patient":
+        if existing:
+            records_collection(kind).replace_one(
+                existing_query, saved, upsert=False
+            )
+        else:
+            try:
+                records_collection(kind).insert_one(saved)
+            except DuplicateKeyError:
+                raise HTTPException(status_code=404, detail="Record not found") from None
+    else:
+        records_collection(kind).replace_one({"id": record_id}, saved, upsert=True)
     if kind == "hospitalSettings":
         hospital_fields = ("name", "area", "city", "address", "phone")
         hospital_updates = {
@@ -1088,6 +1114,96 @@ def bootstrap(user: dict[str, Any] = Depends(require_user)) -> dict[str, Any]:
 @app.get("/api/patients")
 def list_patients(user: dict[str, Any] = Depends(require_user)) -> list[dict[str, Any]]:
     return list_records("patients", user)
+
+
+@app.get("/api/patients/lookup")
+def lookup_patient_by_username(
+    username: str, user: dict[str, Any] = Depends(require_user)
+) -> dict[str, Any]:
+    if user.get("role") != "doctor":
+        raise HTTPException(status_code=403, detail="Doctor access required")
+
+    account = users_collection().find_one(
+        {
+            "username": username.strip().lower(),
+            "role": "patient",
+            "active": True,
+        }
+    )
+    if not account or not account.get("patientId"):
+        raise HTTPException(status_code=404, detail="No accessible patient account was found")
+
+    scope = add_tenant_scope(
+        {"id": account["patientId"]}, "patients", user
+    )
+    patient = records_collection("patients").find_one(scope)
+    if not patient:
+        raise HTTPException(status_code=404, detail="No accessible patient account was found")
+    return to_client_record(patient)
+
+
+@app.post("/api/patients/me/access-grants")
+def grant_own_patient_access(
+    body: PatientAccessGrantRequest,
+    user: dict[str, Any] = Depends(require_user),
+) -> dict[str, Any]:
+    if user.get("role") != "patient" or not user.get("patientId"):
+        raise HTTPException(status_code=403, detail="Patient access required")
+
+    hospital = records_collection("hospitals").find_one(
+        {"id": body.hospitalId, "active": True}
+    )
+    patient = records_collection("patients").find_one({"id": user["patientId"]})
+    if not hospital or not patient:
+        raise HTTPException(status_code=404, detail="Hospital or patient record not found")
+
+    consented_at = datetime.now(timezone.utc)
+    grant = {
+        "id": secrets.token_urlsafe(18),
+        "hospitalId": hospital["id"],
+        "hospitalName": hospital["name"],
+        "doctorName": body.doctorName.strip(),
+        "grantedOn": consented_at.strftime("%d %b"),
+        "duration": body.duration,
+        "consentedAt": consented_at.isoformat(),
+        "consentedByUserId": user["id"],
+        "expiresAt": consented_at + timedelta(days=30),
+    }
+    grants = [
+        existing
+        for existing in patient.get("accessGrants", [])
+        if existing.get("hospitalId") != hospital["id"]
+    ]
+    records_collection("patients").update_one(
+        {"id": patient["id"]},
+        {"$set": {"accessGrants": [grant, *grants]}},
+    )
+    return grant
+
+
+@app.delete(
+    "/api/patients/me/access-grants/{grant_id}",
+    status_code=204,
+)
+def revoke_own_patient_access(
+    grant_id: str, user: dict[str, Any] = Depends(require_user)
+) -> Response:
+    if user.get("role") != "patient" or not user.get("patientId"):
+        raise HTTPException(status_code=403, detail="Patient access required")
+
+    collection = records_collection("patients")
+    patient = collection.find_one({"id": user["patientId"]})
+    if not patient:
+        raise HTTPException(status_code=404, detail="Patient record not found")
+    grants = patient.get("accessGrants", [])
+    updated_grants = [grant for grant in grants if grant.get("id") != grant_id]
+    if len(updated_grants) == len(grants):
+        raise HTTPException(status_code=404, detail="Access grant not found")
+    collection.update_one(
+        {"id": patient["id"]},
+        {"$set": {"accessGrants": updated_grants}},
+    )
+    return Response(status_code=204)
 
 
 @app.put("/api/patients/{patient_id}")
