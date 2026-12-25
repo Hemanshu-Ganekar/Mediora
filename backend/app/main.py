@@ -628,7 +628,7 @@ app = FastAPI(
 allowed_origins = [
     origin.strip()
     for origin in os.getenv(
-        "MEDIORA_ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173,https://mediora-rho.vercel.app/","https://mediora-rho.vercel.app/"
+        "MEDIORA_ALLOWED_ORIGINS", "http://localhost:3000,http://localhost:5173,https://mediora-rho.vercel.app/"
     ).split(",")
     if origin.strip()
 ]
