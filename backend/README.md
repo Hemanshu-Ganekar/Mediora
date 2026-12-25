@@ -75,9 +75,10 @@ production.
 - **Patient**: can self-register for an active hospital, receives a generated
   patient record, and can access only that linked record and their own
   appointments and requests. Patient profile updates cannot overwrite clinical
-  history, prescriptions, or hospital access grants. Patients grant and revoke
-  clinic access through dedicated endpoints; each grant records the consenting
-  account and timestamp and expires after 30 days.
+  history, prescriptions, or hospital access grants. Patients can update their
+  name, age, sex, phone, and emergency contact. Patients grant and revoke clinic
+  access through dedicated endpoints; each grant records the consenting account
+  and timestamp and expires after 30 days.
 
 The API enforces the role and hospital scope independently of frontend routes.
 Hospital IDs and patient IDs from request bodies are not trusted as ownership

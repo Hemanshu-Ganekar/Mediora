@@ -479,7 +479,13 @@ class TenantAccessTests(unittest.TestCase):
             "hospitalId": "clinic-1",
             "healthId": "MED-123",
             "phone": "111",
-            "healthCard": {"name": "Old name", "phone": "111", "allergies": ["allergy"]},
+            "healthCard": {
+                "name": "Old name",
+                "age": 52,
+                "sex": "Male",
+                "phone": "111",
+                "allergies": ["allergy"],
+            },
             "medicines": [{"name": "Prescribed medicine"}],
             "visits": [{"id": "visit-1"}],
             "accessGrants": [{"hospitalId": "clinic-2"}],
@@ -502,6 +508,8 @@ class TenantAccessTests(unittest.TestCase):
                     "healthId": "changed-id",
                     "healthCard": {
                         "name": "Updated name",
+                        "age": 45,
+                        "sex": "Female",
                         "phone": "222",
                         "allergies": [],
                     },
@@ -515,11 +523,44 @@ class TenantAccessTests(unittest.TestCase):
         self.assertEqual(collection.saved["hospitalId"], "clinic-1")
         self.assertEqual(collection.saved["healthId"], "MED-123")
         self.assertEqual(collection.saved["healthCard"]["name"], "Updated name")
+        self.assertEqual(collection.saved["healthCard"]["age"], 45)
+        self.assertEqual(collection.saved["healthCard"]["sex"], "Female")
         self.assertEqual(collection.saved["healthCard"]["allergies"], ["allergy"])
         self.assertEqual(collection.saved["medicines"], patient["medicines"])
         self.assertEqual(collection.saved["visits"], patient["visits"])
         self.assertEqual(collection.saved["accessGrants"], patient["accessGrants"])
         self.assertFalse(collection.saved["shareAnonymousResearch"])
+
+    def test_patient_profile_rejects_invalid_age_and_sex(self):
+        patient = {
+            "id": "patient-1",
+            "hospitalId": "clinic-1",
+            "healthCard": {"name": "Patient", "age": 30, "sex": "Other"},
+            "medicines": [],
+        }
+        patient_user = {
+            "id": "patient-user",
+            "role": "patient",
+            "hospitalId": "clinic-1",
+            "patientId": "patient-1",
+        }
+        for field_value in (("age", 150), ("age", "unknown"), ("sex", {"malformed": True})):
+            with self.subTest(field=field_value[0], value=field_value[1]):
+                collection = FakeCollection(patient)
+                payload = {
+                    **patient,
+                    "healthCard": {
+                        **patient["healthCard"],
+                        field_value[0]: field_value[1],
+                    },
+                }
+                with patch.object(main, "database", FakeDatabase(collection)):
+                    with self.assertRaises(main.HTTPException) as raised:
+                        main.store_record(
+                            "patients", "patient-1", payload, patient_user
+                        )
+                self.assertEqual(raised.exception.status_code, 422)
+                self.assertIsNone(collection.saved)
 
     def test_hospital_record_creation_ignores_client_hospital_id(self):
         collection = FakeCollection()

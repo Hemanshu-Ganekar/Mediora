@@ -7,6 +7,7 @@ import {
   Clock,
   Download,
   HeartPulse,
+  Pencil,
   Phone,
   Pill,
   Plus,
@@ -403,13 +404,22 @@ export function PatientHomePage() {
 ============================================================================ */
 export function PatientHealthCardPage() {
   const patient = useActivePatient();
-  const { pushToast } = useAppStore();
+  const { pushToast, role, updateOwnPatientDetails } = useAppStore();
   const { t, language } = useI18n();
   const hc = patient.healthCard;
   const activeMeds = patient.medicines.filter((m) => m.active);
   const statusInfo = computePatientStatus(patient);
+  const [editingDetails, setEditingDetails] = useState(false);
+  const [age, setAge] = useState(String(hc.age));
+  const [sex, setSex] = useState(hc.sex);
 
   const cardSpeech = `${hc.name}, Blood ${hc.bloodGroup}, BP ${hc.latestVitals.bp}, Sugar ${hc.latestVitals.sugar}, Allergies ${hc.allergies.join(', ') || 'None'}`;
+
+  const startEditingDetails = () => {
+    setAge(String(hc.age));
+    setSex(hc.sex);
+    setEditingDetails(true);
+  };
 
   return (
     <div className="space-y-6">
@@ -421,6 +431,16 @@ export function PatientHealthCardPage() {
           <ListenButton text={cardSpeech} />
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
+          {role === 'patient' && !editingDetails && (
+            <button
+              type="button"
+              onClick={startEditingDetails}
+              className="min-h-[48px] px-5 rounded-full bg-white border border-black/10 text-[14px] font-semibold text-[#151A18] hover:bg-[#F5F8F5] inline-flex items-center gap-2 cursor-pointer"
+            >
+              <Pencil className="w-4 h-4" />
+              <span>Edit personal details</span>
+            </button>
+          )}
           <button
             type="button"
             onClick={() => window.print()}
@@ -444,6 +464,76 @@ export function PatientHealthCardPage() {
           </button>
         </div>
       </div>
+
+      {editingDetails && role === 'patient' && (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            const ageValue = Number(age);
+            if (!Number.isInteger(ageValue) || ageValue < 0 || ageValue > 120) {
+              pushToast('Enter an age between 0 and 120.', 'warn');
+              return;
+            }
+            updateOwnPatientDetails(patient.id, ageValue, sex);
+            setEditingDetails(false);
+            pushToast('Personal details updated.', 'ok');
+          }}
+          className="no-print soft-card p-5 space-y-4"
+        >
+          <div>
+            <h2 className="text-[17px] font-bold text-[#151A18]">
+              Update personal details
+            </h2>
+            <p className="mt-1 text-[13px] text-[#65706A]">
+              You can update your age and sex. Clinical history and vitals are not changed here.
+            </p>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label className="block text-[13px] font-semibold text-[#65706A]">
+              Age
+              <input
+                type="number"
+                required
+                min={0}
+                max={120}
+                step={1}
+                value={age}
+                onChange={(event) => setAge(event.target.value)}
+                className="mt-1.5 w-full px-4 py-3 soft-input tabular-nums"
+              />
+            </label>
+            <label className="block text-[13px] font-semibold text-[#65706A]">
+              Sex
+              <select
+                value={sex}
+                onChange={(event) =>
+                  setSex(event.target.value as 'Male' | 'Female' | 'Other')
+                }
+                className="mt-1.5 w-full px-4 py-3 soft-input bg-white"
+              >
+                <option value="Male">Male</option>
+                <option value="Female">Female</option>
+                <option value="Other">Other</option>
+              </select>
+            </label>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setEditingDetails(false)}
+              className="min-h-[44px] px-5 rounded-full bg-white border border-black/10 text-[14px] font-semibold"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="min-h-[44px] px-5 rounded-full bg-[#151A18] text-white text-[14px] font-bold"
+            >
+              Save details
+            </button>
+          </div>
+        </form>
+      )}
 
       <section className="soft-card p-6 flex flex-wrap items-center justify-between gap-6">
         <div className="flex items-center gap-5">

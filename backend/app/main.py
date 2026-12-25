@@ -429,6 +429,24 @@ def store_record(kind: str, record_id: str, payload: dict[str, Any], user: dict[
         requested_card = requested_card if isinstance(requested_card, dict) else {}
         current_card = existing.get("healthCard") or {}
         editable_fields = {"name", "age", "sex", "phone", "emergencyContact"}
+        requested_age = requested_card.get("age")
+        if "age" in requested_card and requested_age != current_card.get("age"):
+            if (
+                isinstance(requested_age, bool)
+                or not isinstance(requested_age, int)
+                or not 0 <= requested_age <= 120
+            ):
+                raise HTTPException(status_code=422, detail="Age must be between 0 and 120")
+        requested_sex = requested_card.get("sex")
+        if (
+            "sex" in requested_card
+            and requested_sex != current_card.get("sex")
+            and (
+                not isinstance(requested_sex, str)
+                or requested_sex not in {"Male", "Female", "Other"}
+            )
+        ):
+            raise HTTPException(status_code=422, detail="Sex value is invalid")
         research_consent = payload.get("shareAnonymousResearch")
         if not isinstance(research_consent, bool):
             research_consent = existing.get("shareAnonymousResearch", False)

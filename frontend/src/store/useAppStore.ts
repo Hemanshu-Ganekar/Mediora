@@ -123,6 +123,11 @@ interface MedioraStore {
   toggleAnonymousResearch: (patientId: string) => void;
   markNotificationsRead: (patientId: string) => void;
   addPatientFromLookup: (patient: Patient) => void;
+  updateOwnPatientDetails: (
+    patientId: string,
+    age: number,
+    sex: 'Male' | 'Female' | 'Other'
+  ) => void;
 
   // Access & Consent
   hasHospitalAccess: (patientId: string) => boolean;
@@ -740,6 +745,28 @@ export const useAppStore = create<MedioraStore>((set, get) => ({
         patient,
         ...state.patients.filter((existing) => existing.id !== patient.id),
       ],
+    }));
+  },
+
+  updateOwnPatientDetails: (patientId, age, sex) => {
+    const { role, activePatientId } = get();
+    if (role !== 'patient' || activePatientId !== patientId) {
+      get().pushToast('You can only update your own patient details.', 'err');
+      return;
+    }
+    if (!Number.isInteger(age) || age < 0 || age > 120) {
+      get().pushToast('Enter an age between 0 and 120.', 'warn');
+      return;
+    }
+    set((state) => ({
+      patients: state.patients.map((patient) =>
+        patient.id === patientId
+          ? {
+              ...patient,
+              healthCard: { ...patient.healthCard, age, sex },
+            }
+          : patient
+      ),
     }));
   },
 
